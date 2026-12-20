@@ -538,6 +538,8 @@ function applyLasso(poly) {
     const meshes = [];
     model.traverse(o => { if (o.isMesh) meshes.push(o); });
     const originalMaterials = new Map();
+    const originalGeometries = new Map();
+    const pickGeometries = [];
     const oldBackground = scene.background;
     const oldTarget = renderer.getRenderTarget();
     const cursorWasVisible = brushCursor.visible;
@@ -547,20 +549,32 @@ function applyLasso(poly) {
     try {
       let faceBase = 0;
       meshes.forEach(mesh => {
-        const geometry = mesh.geometry;
-        prepareGeometry(geometry);
-        const index = geometry.getIndex();
+        const source = mesh.geometry;
+        prepareGeometry(source);
+        const index = source.getIndex();
         const arr = index.array;
+        const pos = source.getAttribute('position');
         const faceCount = Math.floor(arr.length / 3);
-        const vertexCount = geometry.getAttribute('position').count;
-        const ids = new Float32Array(vertexCount);
+        const positions = new Float32Array(faceCount * 9);
+        const ids = new Float32Array(faceCount * 3);
+        let p = 0;
         for (let t = 0; t < faceCount; t++) {
           const id = faceBase + t;
-          ids[arr[t * 3]] = id;
-          ids[arr[t * 3 + 1]] = id;
-          ids[arr[t * 3 + 2]] = id;
+          for (let k = 0; k < 3; k++) {
+            const vi = arr[t * 3 + k];
+            positions[p] = pos.getX(vi);
+            positions[p + 1] = pos.getY(vi);
+            positions[p + 2] = pos.getZ(vi);
+            ids[p / 3] = id;
+            p += 3;
+          }
         }
-        geometry.setAttribute('faceId', new THREE.BufferAttribute(ids, 1));
+        const pickGeometry = new THREE.BufferGeometry();
+        pickGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        pickGeometry.setAttribute('faceId', new THREE.BufferAttribute(ids, 1));
+        pickGeometries.push(pickGeometry);
+        originalGeometries.set(mesh, source);
+        mesh.geometry = pickGeometry;
         mesh.userData.pickBase = faceBase;
         mesh.userData.pickCount = faceCount;
         faceBase += faceCount;
@@ -641,6 +655,15 @@ function applyLasso(poly) {
         }
       }
 
+      meshes.forEach(mesh => {
+        mesh.material = originalMaterials.get(mesh);
+        mesh.geometry = originalGeometries.get(mesh);
+        originalMaterials.delete(mesh);
+        originalGeometries.delete(mesh);
+      });
+      pickGeometries.forEach(g => g.dispose());
+      pickGeometries.length = 0;
+
       const items = [];
       let totalRemoved = 0;
       meshes.forEach(mesh => {
@@ -684,8 +707,9 @@ function applyLasso(poly) {
       brushCursor.visible = cursorWasVisible;
       meshes.forEach(mesh => {
         if (originalMaterials.has(mesh)) mesh.material = originalMaterials.get(mesh);
-        if (mesh.geometry.getAttribute('faceId')) mesh.geometry.deleteAttribute('faceId');
+        if (originalGeometries.has(mesh)) mesh.geometry = originalGeometries.get(mesh);
       });
+      pickGeometries.forEach(g => g.dispose());
       if (target) target.dispose();
       if (pickMaterial) pickMaterial.dispose();
       hideLoader();
