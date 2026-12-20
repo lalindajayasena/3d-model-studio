@@ -61,6 +61,15 @@
   .empty p { color: #aebbc6; font-size: 14px; line-height: 1.5; margin: 0 0 18px; }
   .empty .btn { display: inline-block; background: #2f8f6b; padding: 13px 18px; border-radius: 11px; font-weight: 700; cursor: pointer; }
   @media (min-width: 760px) { .brand { font-size: 17px; } .dock { max-width: 720px; margin: auto; border-radius: 16px 16px 0 0; } .topbar { max-width: 720px; margin: auto; } .modes { grid-template-columns: repeat(4, 1fr); } }
+
+  body.day { background: #fff; color: #17212a; }
+  body.day .topbar { background: linear-gradient(#fffffff5, #fff0); }
+  body.day .dock { background: linear-gradient(#fff0, #fffffff5); }
+  body.day .tip, body.day .status, body.day .brushRow { color: #263745; text-shadow: 0 0 5px white, 0 0 3px white; }
+  body.day .empty .card { background: #fff; border-color: #dae1e6; }
+  body.day .empty p { color: #425563; }
+  body.day .brand span { color: #236a50; }
+  body.day .loader { background: #fffffff0; }
 </style>
 </head>
 <body>
@@ -69,6 +78,7 @@
 
 <header class="topbar">
   <div class="brand">Scan<span>Clean</span> 3D</div>
+  <button id="themeBtn" type="button" aria-label="Switch to day mode">Day</button>
   <button id="installBtn" style="display:none">Install</button>
   <label class="btn">Open .GLB<input id="file" type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json"></label>
 </header>
@@ -173,6 +183,22 @@ stage.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x11171c);
+const themeBtn = document.getElementById('themeBtn');
+let dayMode = false;
+try { dayMode = localStorage.getItem('scanclean-day-mode') === '1'; } catch {}
+function applyTheme() {
+  document.body.classList.toggle('day', dayMode);
+  scene.background.setHex(dayMode ? 0xffffff : 0x11171c);
+  themeBtn.textContent = dayMode ? 'Night' : 'Day';
+  themeBtn.setAttribute('aria-label', dayMode ? 'Switch to night mode' : 'Switch to day mode');
+  document.querySelector('meta[name="theme-color"]').content = dayMode ? '#ffffff' : '#101418';
+}
+themeBtn.onclick = () => {
+  dayMode = !dayMode;
+  applyTheme();
+  try { localStorage.setItem('scanclean-day-mode', dayMode ? '1' : '0'); } catch {}
+};
+applyTheme();
 scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2.2));
 const key = new THREE.DirectionalLight(0xffffff, 2.4);
 key.position.set(3, 5, 4);
@@ -1268,7 +1294,7 @@ function drawLoupe() {
   const srcH = (116 / zoom) * scaleY;
   const cx = magnifierX * scaleX;
   const cy = magnifierY * scaleY;
-  loupeCtx.fillStyle = '#0e1216';
+  loupeCtx.fillStyle = dayMode ? '#ffffff' : '#0e1216';
   loupeCtx.fillRect(0, 0, loupeCanvas.width, loupeCanvas.height);
   loupeCtx.drawImage(source, cx - srcW / 2, cy - srcH / 2, srcW, srcH, 0, 0, loupeCanvas.width, loupeCanvas.height);
   loupeCtx.strokeStyle = '#7fd1ae';
