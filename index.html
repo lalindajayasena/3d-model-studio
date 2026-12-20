@@ -179,6 +179,7 @@ let strokeChanged = false;
 let lassoPoints = [];
 let lassoDrawing = false;
 let lassoDrag = null;
+let lassoHandleIndices = [];
 
 function setStatus(text) { statusEl.textContent = text; }
 function showLoader(text) { loaderText.textContent = text; loaderEl.classList.add('show'); }
@@ -478,12 +479,22 @@ function finishBrushStroke() {
   setStatus('Brush stroke applied');
 }
 
+function getHandleIndices(n) {
+  const count = Math.min(6, n);
+  const out = [];
+  for (let i = 0; i < count; i++) out.push(Math.round(i * n / count));
+  return [...new Set(out)];
+}
+
 function drawLasso() {
   const points = lassoPoints.map(p => `${p.x},${p.y}`).join(' ');
   lassoPoly.setAttribute('points', points);
   lassoHandles.innerHTML = '';
+  lassoHandleIndices = [];
   if (lassoPoints.length > 3 && !lassoDrawing) {
-    lassoPoints.forEach(p => {
+    lassoHandleIndices = getHandleIndices(lassoPoints.length);
+    lassoHandleIndices.forEach(index => {
+      const p = lassoPoints[index];
       const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
       circle.setAttribute('cx', p.x);
       circle.setAttribute('cy', p.y);
@@ -502,6 +513,7 @@ function clearSelection() {
   lassoPoints = [];
   lassoPoly.setAttribute('points', '');
   lassoHandles.innerHTML = '';
+  lassoHandleIndices = [];
   removeLassoBtn.classList.remove('show');
 }
 
@@ -603,7 +615,7 @@ canvas.addEventListener('pointerdown', e => {
   if (activeMode === 'lasso') {
     let nearVertex = -1;
     if (lassoPoints.length > 3) {
-      for (let i = 0; i < lassoPoints.length; i++) {
+      for (const i of lassoHandleIndices) {
         if (Math.hypot(e.clientX - lassoPoints[i].x, e.clientY - lassoPoints[i].y) < 28) {
           nearVertex = i;
           break;
