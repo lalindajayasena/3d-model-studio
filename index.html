@@ -482,13 +482,38 @@ function brushStamp(hit) {
   const surfaceTolerance = Math.max(radius * 0.9, modelSize * 0.004);
   const depthLimit = hitDepth + surfaceTolerance + depthExtra;
 
-  let removed = 0;
+  const circlePoly = [];
+  const circleSegments = 48;
+  for (let i = 0; i < circleSegments; i++) {
+    const angle = (i / circleSegments) * Math.PI * 2;
+    circlePoly.push({
+      x: brushScreenX + Math.cos(angle) * screenRadius,
+      y: brushScreenY + Math.sin(angle) * screenRadius
+    });
+  }
+
+  let selected = 0;
   const flags = new Uint8Array(triCount);
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
   const c = new THREE.Vector3();
   const mid = new THREE.Vector3();
   const projected = new THREE.Vector3();
+
+  const screenA = { x: 0, y: 0 };
+  const screenB = { x: 0, y: 0 };
+  const screenC = { x: 0, y: 0 };
+
+  function pointSegmentDistance2(px, py, ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const qx = ax + dx * t;
+    const qy = ay + dy * t;
+    return (px - qx) * (px - qx) + (py - qy) * (py - qy);
+  }
 
   for (let t = 0; t < triCount; t++) {
     const ia = index[t * 3], ib = index[t * 3 + 1], ic = index[t * 3 + 2];
@@ -498,27 +523,36 @@ function brushStamp(hit) {
     mid.copy(a).add(b).add(c).multiplyScalar(1 / 3);
     const depth = camera.position.distanceTo(mid);
     if (depth > depthLimit) continue;
-    projected.copy(mid).project(camera);
-    const sx = (projected.x * 0.5 + 0.5) * window.innerWidth;
-    const sy = (-projected.y * 0.5 + 0.5) * window.innerHeight;
-    const screenDx = sx - brushScreenX;
-    const screenDy = sy - brushScreenY;
-    if (screenDx * screenDx + screenDy * screenDy <= screenRadius2) { flags[t] = 1; removed++; }
+
+    projected.copy(a).project(camera);
+    screenA.x = (projected.x * 0.5 + 0.5) * window.innerWidth;
+    screenA.y = (-projected.y * 0.5 + 0.5) * window.innerHeight;
+    projected.copy(b).project(camera);
+    screenB.x = (projected.x * 0.5 + 0.5) * window.innerWidth;
+    screenB.y = (-projected.y * 0.5 + 0.5) * window.innerHeight;
+    projected.copy(c).project(camera);
+    screenC.x = (projected.x * 0.5 + 0.5) * window.innerWidth;
+    screenC.y = (-projected.y * 0.5 + 0.5) * window.innerHeight;
+
+    const da = (screenA.x - brushScreenX) ** 2 + (screenA.y - brushScreenY) ** 2;
+    const db = (screenB.x - brushScreenX) ** 2 + (screenB.y - brushScreenY) ** 2;
+    const dc = (screenC.x - brushScreenX) ** 2 + (screenC.y - brushScreenY) ** 2;
+    const edgeClose = pointSegmentDistance2(brushScreenX, brushScreenY, screenA.x, screenA.y, screenB.x, screenB.y) <= screenRadius2 ||
+      pointSegmentDistance2(brushScreenX, brushScreenY, screenB.x, screenB.y, screenC.x, screenC.y) <= screenRadius2 ||
+      pointSegmentDistance2(brushScreenX, brushScreenY, screenC.x, screenC.y, screenA.x, screenA.y) <= screenRadius2;
+
+    if (da <= screenRadius2 || db <= screenRadius2 || dc <= screenRadius2 || edgeClose) {
+      flags[t] = 1;
+      selected++;
+    }
   }
-  if (!removed) return false;
-  if (removed >= triCount) { setStatus('The brush would erase everything'); return false; }
+
+  if (!selected) return false;
+  if (selected >= triCount) { setStatus('The brush would erase everything'); return false; }
 
   if (!strokeSnapshots.has(mesh)) strokeSnapshots.set(mesh, snapshotMesh(mesh));
-  const kept = new Uint32Array((triCount - removed) * 3);
-  let p = 0;
-  for (let t = 0; t < triCount; t++) {
-    if (flags[t]) continue;
-    kept[p++] = index[t * 3];
-    kept[p++] = index[t * 3 + 1];
-    kept[p++] = index[t * 3 + 2];
-  }
-  geometry.setIndex(new THREE.BufferAttribute(kept, 1));
-  componentCache.delete(geometry);
+  const result = cutFlaggedTriangles(mesh, flags, circlePoly);
+  if (!result.changed) return false;
   downloadBtn.disabled = false;
   strokeChanged = true;
   return true;
@@ -586,6 +620,174 @@ function pointInPolygon(x, y, poly) {
     if (intersect) inside = !inside;
   }
   return inside;
+}
+
+function cutFlaggedTriangles(mesh, flags, poly) {
+  const geometry = mesh.geometry;
+  prepareGeometry(geometry);
+  const index = geometry.getIndex().array;
+  const pos = geometry.getAttribute('position');
+  const matrix = mesh.matrixWorld;
+  const triCount = Math.floor(index.length / 3);
+  const attrList = Object.keys(geometry.attributes).map(name => ({
+    name,
+    attr: geometry.getAttribute(name),
+    extra: []
+  }));
+  const originalVertexCount = pos.count;
+  let extraCount = 0;
+  const newIndices = [];
+
+  let area = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const j = (i + 1) % poly.length;
+    area += poly[i].x * poly[j].y - poly[j].x * poly[i].y;
+  }
+  const orient = area >= 0 ? 1 : -1;
+
+  const va = new THREE.Vector3();
+  const vb = new THREE.Vector3();
+  const vc = new THREE.Vector3();
+
+  function projectVertex(vi) {
+    va.fromBufferAttribute(pos, vi).applyMatrix4(matrix).project(camera);
+    return { x: (va.x * 0.5 + 0.5) * window.innerWidth, y: (-va.y * 0.5 + 0.5) * window.innerHeight };
+  }
+
+  function addInterpolated(tri, wa, wb, wc) {
+    const vi = originalVertexCount + extraCount;
+    attrList.forEach(item => {
+      const arr = item.attr.array;
+      const size = item.attr.itemSize;
+      const values = [];
+      for (let k = 0; k < size; k++) {
+        const value = arr[tri[0] * size + k] * wa + arr[tri[1] * size + k] * wb + arr[tri[2] * size + k] * wc;
+        values.push(value);
+      }
+      if (item.name === 'normal') {
+        const len = Math.hypot(values[0], values[1], values[2]) || 1;
+        values[0] /= len; values[1] /= len; values[2] /= len;
+      }
+      item.extra.push(...values);
+    });
+    extraCount++;
+    return vi;
+  }
+
+  function segmentsCross(a, b, c, d) {
+    const cross = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    const d1 = cross(a, b, c);
+    const d2 = cross(a, b, d);
+    const d3 = cross(c, d, a);
+    const d4 = cross(c, d, b);
+    return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+  }
+
+  let changed = false;
+  let removedCount = 0;
+
+  for (let t = 0; t < triCount; t++) {
+    const tri = [index[t * 3], index[t * 3 + 1], index[t * 3 + 2]];
+    if (!flags[t]) {
+      newIndices.push(tri[0], tri[1], tri[2]);
+      continue;
+    }
+
+    const sa = projectVertex(tri[0]);
+    const sb = projectVertex(tri[1]);
+    const sc = projectVertex(tri[2]);
+    const screen = [sa, sb, sc];
+
+    const crossingEdges = new Set();
+    for (let e = 0; e < poly.length; e++) {
+      const p1 = poly[e];
+      const p2 = poly[(e + 1) % poly.length];
+      for (let k = 0; k < 3; k++) {
+        const nk = (k + 1) % 3;
+        if (segmentsCross(screen[k], screen[nk], p1, p2)) { crossingEdges.add(e); break; }
+      }
+    }
+
+    if (crossingEdges.size === 0) {
+      const cx = (sa.x + sb.x + sc.x) / 3;
+      const cy = (sa.y + sb.y + sc.y) / 3;
+      if (pointInPolygon(cx, cy, poly)) {
+        removedCount++; changed = true;
+      } else {
+        newIndices.push(tri[0], tri[1], tri[2]);
+      }
+      continue;
+    }
+
+    if (crossingEdges.size > 1) {
+      const cx = (sa.x + sb.x + sc.x) / 3;
+      const cy = (sa.y + sb.y + sc.y) / 3;
+      if (pointInPolygon(cx, cy, poly)) {
+        removedCount++; changed = true;
+      } else {
+        newIndices.push(tri[0], tri[1], tri[2]);
+      }
+      continue;
+    }
+
+    const e = [...crossingEdges][0];
+    const e1 = poly[e];
+    const e2 = poly[(e + 1) % poly.length];
+    const ex = e2.x - e1.x;
+    const ey = e2.y - e1.y;
+    const distances = screen.map(p => (ex * (p.y - e1.y) - ey * (p.x - e1.x)) * orient);
+
+    if (distances.every(d => d >= 0)) {
+      removedCount++; changed = true;
+      continue;
+    }
+    if (distances.every(d => d <= 0)) {
+      newIndices.push(tri[0], tri[1], tri[2]);
+      continue;
+    }
+
+    const clipped = [];
+    for (let k = 0; k < 3; k++) {
+      const nk = (k + 1) % 3;
+      const cd = distances[k];
+      const nd = distances[nk];
+      const current = { vi: tri[k], sx: screen[k].x, sy: screen[k].y };
+      if (cd <= 0) clipped.push(current);
+      if ((cd < 0 && nd > 0) || (cd > 0 && nd < 0)) {
+        const tt = cd / (cd - nd);
+        const wx = 1 - tt, wy = tt, wz = 0;
+        const weights = [0, 0, 0];
+        weights[k] = wx;
+        weights[nk] = wy;
+        const nvi = addInterpolated(tri, weights[0], weights[1], weights[2]);
+        clipped.push({ vi: nvi, sx: screen[k].x + (screen[nk].x - screen[k].x) * tt, sy: screen[k].y + (screen[nk].y - screen[k].y) * tt });
+      }
+    }
+
+    if (clipped.length >= 3) {
+      for (let j = 1; j < clipped.length - 1; j++) {
+        newIndices.push(clipped[0].vi, clipped[j].vi, clipped[j + 1].vi);
+      }
+      changed = true;
+    } else {
+      removedCount++; changed = true;
+    }
+  }
+
+  if (!changed) return { changed: false, removed: 0 };
+
+  attrList.forEach(item => {
+    const oldArr = item.attr.array;
+    const out = new oldArr.constructor(oldArr.length + item.extra.length);
+    out.set(oldArr);
+    out.set(item.extra, oldArr.length);
+    geometry.setAttribute(item.name, new THREE.BufferAttribute(out, item.attr.itemSize, item.attr.normalized));
+  });
+  geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(newIndices), 1));
+  geometry.computeBoundingSphere();
+  geometry.computeBoundingBox();
+  componentCache.delete(geometry);
+  return { changed: true, removed: removedCount };
 }
 
 function applyLasso(poly) {
@@ -774,24 +976,15 @@ function applyLasso(poly) {
       meshes.forEach(mesh => {
         const geometry = mesh.geometry;
         const flags = flagsByMesh.get(mesh);
-        let removed = 0;
-        for (let i = 0; i < flags.length; i++) if (flags[i]) removed++;
-        if (removed > 0 && removed < flags.length) {
-          const index = geometry.getIndex().array;
-          const oldIndex = index.slice();
-          const kept = new Uint32Array((flags.length - removed) * 3);
-          let p = 0;
-          for (let t = 0; t < flags.length; t++) {
-            if (flags[t]) continue;
-            kept[p++] = index[t * 3];
-            kept[p++] = index[t * 3 + 1];
-            kept[p++] = index[t * 3 + 2];
+        let selected = 0;
+        for (let i = 0; i < flags.length; i++) if (flags[i]) selected++;
+        if (selected > 0 && selected < flags.length) {
+          const oldIndex = geometry.getIndex().array.slice();
+          const result = cutFlaggedTriangles(mesh, flags, poly);
+          if (result.changed) {
+            items.push({ mesh, index: oldIndex });
+            totalRemoved += result.removed;
           }
-          items.push({ mesh, index: oldIndex });
-          geometry.setIndex(new THREE.BufferAttribute(kept, 1));
-          geometry.computeBoundingSphere();
-          componentCache.delete(geometry);
-          totalRemoved += removed;
         }
       });
 
