@@ -531,67 +531,169 @@ function pointInPolygon(x, y, poly) {
 }
 
 function applyLasso(poly) {
-  if (poly.length < 3 || !model) return;
-  showLoader('Removing selected area…');
+  if (poly.length < 3 || !model || busy) return;
+  busy = true;
+  showLoader('Finding the visible surface…');
   setTimeout(() => {
-    const items = [];
-    let totalRemoved = 0;
-    model.traverse(mesh => {
-      if (!mesh.isMesh) return;
-      const geometry = mesh.geometry;
-      prepareGeometry(geometry);
-      const index = geometry.getIndex().array;
-      const pos = geometry.getAttribute('position');
-      const triCount = Math.floor(index.length / 3);
-      const flags = new Uint8Array(triCount);
-      const matrix = mesh.matrixWorld;
-      let removed = 0;
+    const meshes = [];
+    model.traverse(o => { if (o.isMesh) meshes.push(o); });
+    const originalMaterials = new Map();
+    const oldBackground = scene.background;
+    const oldTarget = renderer.getRenderTarget();
+    const cursorWasVisible = brushCursor.visible;
+    let target = null;
+    let pickMaterial = null;
 
-      for (let t = 0; t < triCount; t++) {
-        const a = index[t * 3], b = index[t * 3 + 1], c = index[t * 3 + 2];
-        tempA.fromBufferAttribute(pos, a).applyMatrix4(matrix);
-        tempB.fromBufferAttribute(pos, b).applyMatrix4(matrix);
-        tempC.fromBufferAttribute(pos, c).applyMatrix4(matrix);
-        tempEdge.copy(tempC).sub(tempB);
-        tempN.copy(tempEdge).cross(tempD.copy(tempA).sub(tempB));
-        tempV.copy(tempA).add(tempB).add(tempC).multiplyScalar(1 / 3);
-        const toCam = tempD.copy(camera.position).sub(tempV);
-        if (tempN.dot(toCam) <= 0) continue;
-        tempV.project(camera);
-        const sx = (tempV.x * 0.5 + 0.5) * window.innerWidth;
-        const sy = (-tempV.y * 0.5 + 0.5) * window.innerHeight;
-        if (pointInPolygon(sx, sy, poly)) { flags[t] = 1; removed++; }
-      }
-      if (removed > 0 && removed < triCount) {
-        const oldIndex = index.slice();
-        const kept = new Uint32Array((triCount - removed) * 3);
-        let p = 0;
-        for (let t = 0; t < triCount; t++) {
-          if (flags[t]) continue;
-          kept[p++] = index[t * 3];
-          kept[p++] = index[t * 3 + 1];
-          kept[p++] = index[t * 3 + 2];
+    try {
+      let faceBase = 0;
+      meshes.forEach(mesh => {
+        const geometry = mesh.geometry;
+        prepareGeometry(geometry);
+        const index = geometry.getIndex();
+        const arr = index.array;
+        const faceCount = Math.floor(arr.length / 3);
+        const vertexCount = geometry.getAttribute('position').count;
+        const ids = new Float32Array(vertexCount);
+        for (let t = 0; t < faceCount; t++) {
+          const id = faceBase + t;
+          ids[arr[t * 3]] = id;
+          ids[arr[t * 3 + 1]] = id;
+          ids[arr[t * 3 + 2]] = id;
         }
-        items.push({ mesh, index: oldIndex });
-        geometry.setIndex(new THREE.BufferAttribute(kept, 1));
-        geometry.computeVertexNormals();
-        geometry.computeBoundingSphere();
-        componentCache.delete(geometry);
-        totalRemoved += removed;
+        geometry.setAttribute('faceId', new THREE.BufferAttribute(ids, 1));
+        mesh.userData.pickBase = faceBase;
+        mesh.userData.pickCount = faceCount;
+        faceBase += faceCount;
+      });
+
+      pickMaterial = new THREE.ShaderMaterial({
+        toneMapped: false,
+        vertexShader: `
+          attribute float faceId;
+          varying float vFaceId;
+          void main() {
+            vFaceId = faceId;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          precision highp float;
+          varying float vFaceId;
+          void main() {
+            float id = floor(vFaceId + 0.5);
+            float r = mod(id, 256.0);
+            float g = mod(floor(id / 256.0), 256.0);
+            float b = mod(floor(id / 65536.0), 256.0);
+            gl_FragColor = vec4(r / 255.0, g / 255.0, b / 255.0, 1.0);
+          }
+        `
+      });
+
+      meshes.forEach(mesh => {
+        originalMaterials.set(mesh, mesh.material);
+        mesh.material = pickMaterial;
+      });
+      brushCursor.visible = false;
+
+      const width = 768;
+      const height = Math.max(1, Math.round(width * window.innerHeight / window.innerWidth));
+      target = new THREE.WebGLRenderTarget(width, height, {
+        minFilter: THREE.NearestFilter,
+        magFilter: THREE.NearestFilter,
+        format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
+        depthBuffer: true,
+        stencilBuffer: false
+      });
+      target.texture.colorSpace = THREE.NoColorSpace;
+
+      scene.background = null;
+      renderer.setClearColor(0x000000, 1);
+      renderer.setRenderTarget(target);
+      renderer.clear();
+      renderer.render(scene, camera);
+
+      const buffer = new Uint8Array(width * height * 4);
+      renderer.readRenderTargetPixels(target, 0, 0, width, height, buffer);
+      renderer.setRenderTarget(oldTarget);
+      scene.background = oldBackground;
+
+      const flagsByMesh = new Map();
+      meshes.forEach(mesh => flagsByMesh.set(mesh, new Uint8Array(mesh.userData.pickCount)));
+
+      for (let py = 0; py < height; py++) {
+        const cssY = (1 - (py + 0.5) / height) * window.innerHeight;
+        for (let px = 0; px < width; px++) {
+          const cssX = (px + 0.5) / width * window.innerWidth;
+          if (!pointInPolygon(cssX, cssY, poly)) continue;
+          const off = (py * width + px) * 4;
+          const id = buffer[off] + buffer[off + 1] * 256 + buffer[off + 2] * 65536;
+          if (id === 0) continue;
+          for (let i = 0; i < meshes.length; i++) {
+            const mesh = meshes[i];
+            const base = mesh.userData.pickBase;
+            const count = mesh.userData.pickCount;
+            if (id >= base && id < base + count) {
+              flagsByMesh.get(mesh)[id - base] = 1;
+              break;
+            }
+          }
+        }
       }
-    });
-    if (items.length) {
-      pushUndo(items);
-      downloadBtn.disabled = false;
-      setStatus('Lasso removed ' + totalRemoved.toLocaleString() + ' triangles');
-    } else {
-      setStatus('Nothing selected — draw around visible model surface');
+
+      const items = [];
+      let totalRemoved = 0;
+      meshes.forEach(mesh => {
+        const geometry = mesh.geometry;
+        const flags = flagsByMesh.get(mesh);
+        let removed = 0;
+        for (let i = 0; i < flags.length; i++) if (flags[i]) removed++;
+        if (removed > 0 && removed < flags.length) {
+          const index = geometry.getIndex().array;
+          const oldIndex = index.slice();
+          const kept = new Uint32Array((flags.length - removed) * 3);
+          let p = 0;
+          for (let t = 0; t < flags.length; t++) {
+            if (flags[t]) continue;
+            kept[p++] = index[t * 3];
+            kept[p++] = index[t * 3 + 1];
+            kept[p++] = index[t * 3 + 2];
+          }
+          items.push({ mesh, index: oldIndex });
+          geometry.setIndex(new THREE.BufferAttribute(kept, 1));
+          geometry.computeVertexNormals();
+          geometry.computeBoundingSphere();
+          componentCache.delete(geometry);
+          totalRemoved += removed;
+        }
+      });
+
+      if (items.length) {
+        pushUndo(items);
+        downloadBtn.disabled = false;
+        setStatus('Removed ' + totalRemoved.toLocaleString() + ' visible triangles');
+      } else {
+        setStatus('No visible surface found inside the selection');
+      }
+    } catch (err) {
+      console.error(err);
+      setStatus('Could not process this selection');
+    } finally {
+      renderer.setRenderTarget(oldTarget);
+      scene.background = oldBackground;
+      brushCursor.visible = cursorWasVisible;
+      meshes.forEach(mesh => {
+        if (originalMaterials.has(mesh)) mesh.material = originalMaterials.get(mesh);
+        if (mesh.geometry.getAttribute('faceId')) mesh.geometry.deleteAttribute('faceId');
+      });
+      if (target) target.dispose();
+      if (pickMaterial) pickMaterial.dispose();
+      hideLoader();
+      clearSelection();
+      busy = false;
     }
-    hideLoader();
-    clearSelection();
   }, 60);
 }
-
 const canvas = renderer.domElement;
 
 canvas.addEventListener('pointerdown', e => {
