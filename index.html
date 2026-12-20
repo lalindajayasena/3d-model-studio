@@ -28,10 +28,24 @@
   .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-bottom: 8px; }
   .modes button { padding: 10px 8px; }
   .modes button.active { background: #2f8f6b; }
-  .actions { display: flex; gap: 8px; }
-  .actions button { flex: 1; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .actions button { width: 100%; }
   #removeLasso { display: none; background: #a64242; }
   #removeLasso.show { display: block; }
+  #loupe {
+    position: fixed; top: 64px; right: 12px; width: 116px; height: 116px;
+    border-radius: 50%; border: 3px solid #ffffff; background: #000;
+    box-shadow: 0 6px 24px #000a; overflow: hidden; z-index: 18;
+    display: none; pointer-events: none;
+  }
+  #loupe.show { display: block; }
+  #loupe canvas { width: 100%; height: 100%; display: block; }
+  #loupeLabel {
+    position: fixed; top: 184px; right: 20px; z-index: 18; display: none;
+    font-size: 10px; color: #d8e4ee; background: #101418cc; padding: 3px 8px;
+    border-radius: 8px; pointer-events: none;
+  }
+  #loupeLabel.show { display: block; }
   .brushRow { display: none; align-items: center; gap: 10px; margin: 9px 2px 4px; font-size: 12px; color: #c8d4de; }
   .brushRow.show { display: flex; }
   .brushRow input { flex: 1; accent-color: #2f8f6b; }
@@ -60,6 +74,8 @@
 </header>
 
 <div class="tip" id="tip">Open a model, then choose a cleanup tool</div>
+<div id="loupe"><canvas id="loupeCanvas" width="256" height="256"></canvas></div>
+<div id="loupeLabel">Magnifier</div>
 
 <div class="empty" id="empty">
   <div class="card">
@@ -93,6 +109,7 @@
   </div>
   <div class="actions">
     <button id="undo" disabled>Undo</button>
+    <button id="redo" disabled>Redo</button>
     <button id="removeLasso">Remove selected</button>
     <button id="download" disabled>Save .GLB</button>
   </div>
@@ -123,6 +140,11 @@ const loaderEl = document.getElementById('loader');
 const loaderText = document.getElementById('loaderText');
 const emptyEl = document.getElementById('empty');
 const undoBtn = document.getElementById('undo');
+const redoBtn = document.getElementById('redo');
+const loupe = document.getElementById('loupe');
+const loupeLabel = document.getElementById('loupeLabel');
+const loupeCanvas = document.getElementById('loupeCanvas');
+const loupeCtx = loupeCanvas.getContext('2d');
 const downloadBtn = document.getElementById('download');
 const removeLassoBtn = document.getElementById('removeLasso');
 const viewBtn = document.getElementById('viewMode');
@@ -189,6 +211,7 @@ const tempEdge = new THREE.Vector3();
 let model = null;
 let activeMode = 'view';
 let undoStack = [];
+let redoStack = [];
 let componentCache = new WeakMap();
 let modelSize = 1;
 let busy = false;
@@ -203,6 +226,9 @@ let lassoPoints = [];
 let lassoDrawing = false;
 let lassoDrag = null;
 let lassoHandleIndices = [];
+let magnifierActive = false;
+let magnifierX = 0;
+let magnifierY = 0;
 
 function setStatus(text) { statusEl.textContent = text; }
 function showLoader(text) { loaderText.textContent = text; loaderEl.classList.add('show'); }
@@ -293,7 +319,9 @@ function resetScene() {
   model = null;
   componentCache = new WeakMap();
   undoStack = [];
+  redoStack = [];
   undoBtn.disabled = true;
+  redoBtn.disabled = true;
   downloadBtn.disabled = true;
   brushCursor.visible = false;
 }
@@ -337,22 +365,52 @@ function pushUndo(items) {
   if (!items.length) return;
   undoStack.push({ items });
   if (undoStack.length > 10) undoStack.shift();
+  redoStack = [];
+  redoBtn.disabled = true;
   undoBtn.disabled = false;
 }
 
-function undo() {
-  const group = undoStack.pop();
-  if (!group) return;
+function applyHistoryGroup(group) {
   group.items.forEach(item => {
     item.mesh.geometry.setIndex(new THREE.BufferAttribute(item.index, 1));
     item.mesh.geometry.computeBoundingSphere();
     componentCache.delete(item.mesh.geometry);
   });
+}
+
+function undo() {
+  const group = undoStack.pop();
+  if (!group) return;
+  const redoItems = group.items.map(item => ({
+    mesh: item.mesh,
+    index: item.mesh.geometry.getIndex().array.slice()
+  }));
+  redoStack.push({ items: redoItems });
+  if (redoStack.length > 10) redoStack.shift();
+  applyHistoryGroup(group);
   undoBtn.disabled = undoStack.length === 0;
+  redoBtn.disabled = false;
   downloadBtn.disabled = false;
   setStatus('Undone');
 }
+
+function redo() {
+  const group = redoStack.pop();
+  if (!group) return;
+  const undoItems = group.items.map(item => ({
+    mesh: item.mesh,
+    index: item.mesh.geometry.getIndex().array.slice()
+  }));
+  undoStack.push({ items: undoItems });
+  if (undoStack.length > 10) undoStack.shift();
+  applyHistoryGroup(group);
+  redoBtn.disabled = redoStack.length === 0;
+  undoBtn.disabled = false;
+  downloadBtn.disabled = false;
+  setStatus('Redone');
+}
 undoBtn.onclick = undo;
+redoBtn.onclick = redo;
 
 function loadFile(file) {
   if (!file) return;
@@ -607,6 +665,9 @@ function clearSelection() {
   lassoHandles.innerHTML = '';
   lassoHandleIndices = [];
   removeLassoBtn.classList.remove('show');
+  magnifierActive = false;
+  loupe.classList.remove('show');
+  loupeLabel.classList.remove('show');
 }
 
 function clearLasso() { clearSelection(); }
@@ -1047,6 +1108,11 @@ canvas.addEventListener('pointerdown', e => {
     }
     if (nearVertex >= 0) {
       lassoDrag = { type: 'vertex', index: nearVertex };
+      magnifierActive = true;
+      magnifierX = e.clientX;
+      magnifierY = e.clientY;
+      loupe.classList.add('show');
+      loupeLabel.classList.add('show');
       setStatus('Drag the white dot to reshape the selection');
     } else if (lassoPoints.length > 3 && pointInPolygon(e.clientX, e.clientY, lassoPoints)) {
       lassoDrag = {
@@ -1097,6 +1163,8 @@ canvas.addEventListener('pointermove', e => {
 
   if (activeMode === 'lasso' && lassoDrag) {
     if (lassoDrag.type === 'vertex') {
+      magnifierX = e.clientX;
+      magnifierY = e.clientY;
       lassoPoints[lassoDrag.index] = { x: e.clientX, y: e.clientY };
     } else {
       const dx = e.clientX - lassoDrag.startX;
@@ -1121,6 +1189,9 @@ canvas.addEventListener('pointerup', e => {
   }
   if (activeMode === 'lasso' && lassoDrag) {
     lassoDrag = null;
+    magnifierActive = false;
+    loupe.classList.remove('show');
+    loupeLabel.classList.remove('show');
     removeLassoBtn.classList.add('show');
     setStatus('Selection adjusted — tap Remove selected');
     tipEl.textContent = 'Drag inside to move • drag white dots to reshape';
@@ -1187,10 +1258,36 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
+function drawLoupe() {
+  if (!magnifierActive) return;
+  const source = renderer.domElement;
+  const scaleX = source.width / window.innerWidth;
+  const scaleY = source.height / window.innerHeight;
+  const zoom = 2.4;
+  const srcW = (116 / zoom) * scaleX;
+  const srcH = (116 / zoom) * scaleY;
+  const cx = magnifierX * scaleX;
+  const cy = magnifierY * scaleY;
+  loupeCtx.fillStyle = '#0e1216';
+  loupeCtx.fillRect(0, 0, loupeCanvas.width, loupeCanvas.height);
+  loupeCtx.drawImage(source, cx - srcW / 2, cy - srcH / 2, srcW, srcH, 0, 0, loupeCanvas.width, loupeCanvas.height);
+  loupeCtx.strokeStyle = '#7fd1ae';
+  loupeCtx.lineWidth = 2;
+  loupeCtx.beginPath();
+  loupeCtx.moveTo(128, 108); loupeCtx.lineTo(128, 148);
+  loupeCtx.moveTo(108, 128); loupeCtx.lineTo(148, 128);
+  loupeCtx.stroke();
+  loupeCtx.beginPath();
+  loupeCtx.arc(128, 128, 4, 0, Math.PI * 2);
+  loupeCtx.fillStyle = '#ffffff';
+  loupeCtx.fill();
+}
+
 function animate() {
   requestAnimationFrame(animate);
   controls.update();
   renderer.render(scene, camera);
+  drawLoupe();
 }
 animate();
 setMode('view');
@@ -1213,6 +1310,8 @@ window.addEventListener('appinstalled', () => {
   installBtn.style.display = 'none';
   setStatus('App installed');
 });
+window.addEventListener('offline', () => setStatus('Offline mode — cached app is ready'));
+window.addEventListener('online', () => setStatus('Back online'));
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(console.error));
 }
