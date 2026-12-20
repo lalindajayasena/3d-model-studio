@@ -338,7 +338,6 @@ function undo() {
   if (!group) return;
   group.items.forEach(item => {
     item.mesh.geometry.setIndex(new THREE.BufferAttribute(item.index, 1));
-    item.mesh.geometry.computeVertexNormals();
     item.mesh.geometry.computeBoundingSphere();
     componentCache.delete(item.mesh.geometry);
   });
@@ -439,7 +438,6 @@ function deletePiece(mesh, faceIndex) {
   }
   pushUndo([{ mesh, index: oldIndex.slice() }]);
   geometry.setIndex(new THREE.BufferAttribute(kept, 1));
-  geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   componentCache.delete(geometry);
   downloadBtn.disabled = false;
@@ -524,7 +522,6 @@ function finishBrushStroke() {
   const items = [];
   strokeSnapshots.forEach((index, mesh) => {
     items.push({ mesh, index });
-    mesh.geometry.computeVertexNormals();
     mesh.geometry.computeBoundingSphere();
   });
   pushUndo(items);
@@ -785,7 +782,6 @@ function applyLasso(poly) {
           }
           items.push({ mesh, index: oldIndex });
           geometry.setIndex(new THREE.BufferAttribute(kept, 1));
-          geometry.computeVertexNormals();
           geometry.computeBoundingSphere();
           componentCache.delete(geometry);
           totalRemoved += removed;
@@ -954,6 +950,16 @@ canvas.addEventListener('pointercancel', () => {
 function downloadModel() {
   if (!model) return;
   showLoader('Preparing .GLB…');
+  model.traverse(o => {
+    if (!o.material) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    mats.forEach(mat => {
+      for (const key in mat) {
+        const texture = mat[key];
+        if (texture && texture.isTexture) texture.userData.mimeType = 'image/png';
+      }
+    });
+  });
   const exporter = new GLTFExporter();
   exporter.parse(model, result => {
     const blob = new Blob([result], { type: 'model/gltf-binary' });
