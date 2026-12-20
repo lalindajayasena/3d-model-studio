@@ -704,10 +704,12 @@ canvas.addEventListener('pointerup', e => {
   } else if (activeMode === 'lasso' && lassoDrawing) {
     lassoDrawing = false;
     if (lassoPoints.length > 3) {
+      const simplified = getHandleIndices(lassoPoints.length).map(i => ({ ...lassoPoints[i] }));
+      lassoPoints = simplified;
       removeLassoBtn.classList.add('show');
       drawLasso();
       setStatus('Area selected — tap Remove selected');
-      tipEl.textContent = 'Drag inside to move • drag white dots to reshape';
+      tipEl.textContent = 'Straight edges between 6 dots • drag dots to reshape';
     } else {
       clearSelection();
       setStatus('Draw a larger loop around the area');
