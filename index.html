@@ -74,6 +74,11 @@
     <input id="brushSize" type="range" min="1" max="20" value="4">
     <span id="brushValue">4%</span>
   </div>
+  <div class="brushRow" id="depthRow">
+    <span>Depth</span>
+    <input id="lassoDepth" type="range" min="0" max="100" step="5" value="0">
+    <span id="depthValue">Surface</span>
+  </div>
   <div class="actions">
     <button id="undo" disabled>Undo</button>
     <button id="removeLasso">Remove selected</button>
@@ -115,6 +120,9 @@ const lassoBtn = document.getElementById('lassoMode');
 const brushRow = document.getElementById('brushRow');
 const brushInput = document.getElementById('brushSize');
 const brushValue = document.getElementById('brushValue');
+const depthRow = document.getElementById('depthRow');
+const depthInput = document.getElementById('lassoDepth');
+const depthValue = document.getElementById('depthValue');
 const lassoPoly = document.getElementById('lassoPoly');
 const lassoHandles = document.getElementById('lassoHandles');
 
@@ -195,6 +203,7 @@ function setMode(mode) {
 
   controls.enabled = mode === 'view';
   brushRow.classList.toggle('show', mode === 'brush');
+  depthRow.classList.toggle('show', mode === 'lasso');
   brushCursor.visible = false;
   drawing = false;
 
@@ -226,6 +235,13 @@ brushInput.oninput = () => {
   if (brushCursor.visible) brushCursor.scale.setScalar(currentBrushRadius());
 };
 updateBrushSize();
+
+function updateDepthLabel() {
+  const value = parseInt(depthInput.value, 10);
+  depthValue.textContent = value === 0 ? 'Surface' : value + '%';
+}
+depthInput.oninput = updateDepthLabel;
+updateDepthLabel();
 
 function currentBrushRadius() {
   return Math.max(0.005, modelSize * (parseInt(brushInput.value, 10) / 100));
@@ -635,6 +651,8 @@ function applyLasso(poly) {
       const flagsByMesh = new Map();
       meshes.forEach(mesh => flagsByMesh.set(mesh, new Uint8Array(mesh.userData.pickCount)));
 
+      const depthPercent = parseInt(depthInput.value, 10) || 0;
+
       for (let py = 0; py < height; py++) {
         const cssY = (1 - (py + 0.5) / height) * window.innerHeight;
         for (let px = 0; px < width; px++) {
@@ -652,6 +670,51 @@ function applyLasso(poly) {
               break;
             }
           }
+        }
+      }
+
+      if (depthPercent > 0) {
+        const a = new THREE.Vector3();
+        const b = new THREE.Vector3();
+        const c = new THREE.Vector3();
+        const mid = new THREE.Vector3();
+        let minDepth = Infinity;
+        let maxDepth = -Infinity;
+
+        const scanDepth = callback => {
+          meshes.forEach(mesh => {
+            const source = originalGeometries.get(mesh);
+            if (!source) return;
+            prepareGeometry(source);
+            const index = source.getIndex().array;
+            const pos = source.getAttribute('position');
+            const matrix = mesh.matrixWorld;
+            const triCount = Math.floor(index.length / 3);
+            for (let t = 0; t < triCount; t++) {
+              a.fromBufferAttribute(pos, index[t * 3]).applyMatrix4(matrix);
+              b.fromBufferAttribute(pos, index[t * 3 + 1]).applyMatrix4(matrix);
+              c.fromBufferAttribute(pos, index[t * 3 + 2]).applyMatrix4(matrix);
+              mid.copy(a).add(b).add(c).multiplyScalar(1 / 3);
+              const depth = camera.position.distanceTo(mid);
+              const projected = mid.clone().project(camera);
+              const sx = (projected.x * 0.5 + 0.5) * window.innerWidth;
+              const sy = (-projected.y * 0.5 + 0.5) * window.innerHeight;
+              if (!pointInPolygon(sx, sy, poly)) continue;
+              callback(mesh, t, depth);
+            }
+          });
+        };
+
+        scanDepth((mesh, t, depth) => {
+          if (depth < minDepth) minDepth = depth;
+          if (depth > maxDepth) maxDepth = depth;
+        });
+
+        if (isFinite(minDepth) && maxDepth > minDepth) {
+          const limit = minDepth + (maxDepth - minDepth) * (depthPercent / 100);
+          scanDepth((mesh, t, depth) => {
+            if (depth <= limit) flagsByMesh.get(mesh)[t] = 1;
+          });
         }
       }
 
