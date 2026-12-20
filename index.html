@@ -45,7 +45,7 @@
 </head>
 <body>
 <div id="stage"></div>
-<svg id="lassoLayer"><polygon id="lassoPoly" fill="rgba(127,209,174,.18)" stroke="#7fd1ae" stroke-width="2" stroke-dasharray="6 4" points=""></polygon></svg>
+<svg id="lassoLayer"><polygon id="lassoPoly" fill="rgba(127,209,174,.18)" stroke="#7fd1ae" stroke-width="2" stroke-dasharray="6 4" points=""></polygon><g id="lassoHandles"></g></svg>
 
 <header class="topbar">
   <div class="brand">Scan<span>Clean</span> 3D</div>
@@ -116,6 +116,7 @@ const brushRow = document.getElementById('brushRow');
 const brushInput = document.getElementById('brushSize');
 const brushValue = document.getElementById('brushValue');
 const lassoPoly = document.getElementById('lassoPoly');
+const lassoHandles = document.getElementById('lassoHandles');
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -177,6 +178,7 @@ let strokeChanged = false;
 
 let lassoPoints = [];
 let lassoDrawing = false;
+let lassoDrag = null;
 
 function setStatus(text) { statusEl.textContent = text; }
 function showLoader(text) { loaderText.textContent = text; loaderEl.classList.add('show'); }
@@ -476,10 +478,30 @@ function finishBrushStroke() {
   setStatus('Brush stroke applied');
 }
 
+function drawLasso() {
+  const points = lassoPoints.map(p => `${p.x},${p.y}`).join(' ');
+  lassoPoly.setAttribute('points', points);
+  lassoHandles.innerHTML = '';
+  if (lassoPoints.length > 3 && !lassoDrawing) {
+    lassoPoints.forEach(p => {
+      const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      circle.setAttribute('cx', p.x);
+      circle.setAttribute('cy', p.y);
+      circle.setAttribute('r', '7');
+      circle.setAttribute('fill', '#ffffff');
+      circle.setAttribute('stroke', '#2f8f6b');
+      circle.setAttribute('stroke-width', '2');
+      lassoHandles.appendChild(circle);
+    });
+  }
+}
+
 function clearSelection() {
   lassoDrawing = false;
+  lassoDrag = null;
   lassoPoints = [];
   lassoPoly.setAttribute('points', '');
+  lassoHandles.innerHTML = '';
   removeLassoBtn.classList.remove('show');
 }
 
@@ -579,10 +601,32 @@ canvas.addEventListener('pointerdown', e => {
   }
 
   if (activeMode === 'lasso') {
-    clearSelection();
-    lassoDrawing = true;
-    lassoPoints = [{ x: e.clientX, y: e.clientY }];
-    lassoPoly.setAttribute('points', `${e.clientX},${e.clientY}`);
+    let nearVertex = -1;
+    if (lassoPoints.length > 3) {
+      for (let i = 0; i < lassoPoints.length; i++) {
+        if (Math.hypot(e.clientX - lassoPoints[i].x, e.clientY - lassoPoints[i].y) < 28) {
+          nearVertex = i;
+          break;
+        }
+      }
+    }
+    if (nearVertex >= 0) {
+      lassoDrag = { type: 'vertex', index: nearVertex };
+      setStatus('Drag the white dot to reshape the selection');
+    } else if (lassoPoints.length > 3 && pointInPolygon(e.clientX, e.clientY, lassoPoints)) {
+      lassoDrag = {
+        type: 'move',
+        startX: e.clientX,
+        startY: e.clientY,
+        origin: lassoPoints.map(p => ({ x: p.x, y: p.y }))
+      };
+      setStatus('Drag to move the selection');
+    } else {
+      clearSelection();
+      lassoDrawing = true;
+      lassoPoints = [{ x: e.clientX, y: e.clientY }];
+      drawLasso();
+    }
   }
 });
 
@@ -616,11 +660,20 @@ canvas.addEventListener('pointermove', e => {
     }
   }
 
-  if (activeMode === 'lasso' && lassoDrawing) {
+  if (activeMode === 'lasso' && lassoDrag) {
+    if (lassoDrag.type === 'vertex') {
+      lassoPoints[lassoDrag.index] = { x: e.clientX, y: e.clientY };
+    } else {
+      const dx = e.clientX - lassoDrag.startX;
+      const dy = e.clientY - lassoDrag.startY;
+      lassoPoints = lassoDrag.origin.map(p => ({ x: p.x + dx, y: p.y + dy }));
+    }
+    drawLasso();
+  } else if (activeMode === 'lasso' && lassoDrawing) {
     const last = lassoPoints[lassoPoints.length - 1];
     if (Math.hypot(e.clientX - last.x, e.clientY - last.y) < 3) return;
     lassoPoints.push({ x: e.clientX, y: e.clientY });
-    lassoPoly.setAttribute('points', lassoPoints.map(p => `${p.x},${p.y}`).join(' '));
+    drawLasso();
   }
 });
 
@@ -631,12 +684,18 @@ canvas.addEventListener('pointerup', e => {
     brushCursor.visible = false;
     finishBrushStroke();
   }
-  if (activeMode === 'lasso' && lassoDrawing) {
+  if (activeMode === 'lasso' && lassoDrag) {
+    lassoDrag = null;
+    removeLassoBtn.classList.add('show');
+    setStatus('Selection adjusted — tap Remove selected');
+    tipEl.textContent = 'Drag inside to move • drag white dots to reshape';
+  } else if (activeMode === 'lasso' && lassoDrawing) {
     lassoDrawing = false;
     if (lassoPoints.length > 3) {
       removeLassoBtn.classList.add('show');
+      drawLasso();
       setStatus('Area selected — tap Remove selected');
-      tipEl.textContent = 'Selection kept. Tap Remove selected when ready.';
+      tipEl.textContent = 'Drag inside to move • drag white dots to reshape';
     } else {
       clearSelection();
       setStatus('Draw a larger loop around the area');
