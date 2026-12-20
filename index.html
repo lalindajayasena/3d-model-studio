@@ -10,6 +10,7 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #0e1216; color: #fff; font-family: system-ui, -apple-system, sans-serif; }
   #stage { position: fixed; inset: 0; }
   canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #lassoLayer { position: fixed; inset: 0; z-index: 6; pointer-events: none; width: 100%; height: 100%; }
   .topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 10; padding: 10px 12px; display: flex; gap: 8px; align-items: center; background: linear-gradient(#000d, #0000); }
   .brand { flex: 1; font-size: 15px; font-weight: 700; letter-spacing: .2px; }
   .brand span { color: #7fd1ae; }
@@ -18,47 +19,58 @@
   button:disabled { opacity: .4; }
   input[type=file] { display: none; }
   .dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 10px 12px 14px; background: linear-gradient(#0000, #000e); }
-  .modes { display: flex; gap: 8px; margin-bottom: 8px; }
-  .modes button { flex: 1; }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-bottom: 8px; }
+  .modes button { padding: 10px 8px; }
   .modes button.active { background: #2f8f6b; }
   .actions { display: flex; gap: 8px; }
   .actions button { flex: 1; }
+  .brushRow { display: none; align-items: center; gap: 10px; margin: 9px 2px 4px; font-size: 12px; color: #c8d4de; }
+  .brushRow.show { display: flex; }
+  .brushRow input { flex: 1; accent-color: #2f8f6b; }
   .status { margin-top: 7px; text-align: center; font-size: 12px; color: #b9c5d0; min-height: 16px; }
-  .tip { position: fixed; left: 16px; right: 16px; top: 58px; z-index: 9; text-align: center; font-size: 12px; color: #cbd6e0; pointer-events: none; transition: opacity .3s; }
+  .tip { position: fixed; left: 16px; right: 16px; top: 58px; z-index: 9; text-align: center; font-size: 12px; color: #cbd6e0; pointer-events: none; }
   .loader { position: fixed; inset: 0; z-index: 20; display: none; place-items: center; background: #0e1216e8; text-align: center; padding: 24px; }
   .loader.show { display: grid; }
   .spinner { width: 34px; height: 34px; border: 3px solid #33414d; border-top-color: #7fd1ae; border-radius: 50%; margin: 0 auto 14px; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .empty { position: fixed; inset: 0; display: grid; place-items: center; padding: 30px; z-index: 5; pointer-events: none; }
-  .empty .card { background: #182028; border: 1px solid #2c3842; border-radius: 18px; padding: 24px; max-width: 330px; text-align: center; pointer-events: auto; }
+  .empty { position: fixed; inset: 0; display: grid; place-items: center; padding: 30px; z-index: 5; }
+  .empty .card { background: #182028; border: 1px solid #2c3842; border-radius: 18px; padding: 24px; max-width: 330px; text-align: center; }
   .empty h1 { font-size: 22px; margin: 0 0 8px; }
   .empty p { color: #aebbc6; font-size: 14px; line-height: 1.5; margin: 0 0 18px; }
   .empty .btn { display: inline-block; background: #2f8f6b; padding: 13px 18px; border-radius: 11px; font-weight: 700; cursor: pointer; }
-  @media (min-width: 760px) { .brand { font-size: 17px; } .dock { max-width: 720px; margin: auto; border-radius: 16px 16px 0 0; } .topbar { max-width: 720px; margin: auto; } }
+  @media (min-width: 760px) { .brand { font-size: 17px; } .dock { max-width: 720px; margin: auto; border-radius: 16px 16px 0 0; } .topbar { max-width: 720px; margin: auto; } .modes { grid-template-columns: repeat(4, 1fr); } }
 </style>
 </head>
 <body>
 <div id="stage"></div>
+<svg id="lassoLayer"><polygon id="lassoPoly" fill="rgba(127,209,174,.18)" stroke="#7fd1ae" stroke-width="2" stroke-dasharray="6 4" points=""></polygon></svg>
 
 <header class="topbar">
   <div class="brand">Scan<span>Clean</span> 3D</div>
   <label class="btn">Open .GLB<input id="file" type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json"></label>
 </header>
 
-<div class="tip" id="tip">Open a model, then tap a floating piece in Remove mode</div>
+<div class="tip" id="tip">Open a model, then choose a cleanup tool</div>
 
 <div class="empty" id="empty">
   <div class="card">
     <h1>Clean up a 3D scan</h1>
-    <p>Open a .GLB photogrammetry model, rotate it with your finger, and tap unwanted floating pieces to delete them.</p>
+    <p>Open a .GLB photogrammetry model. Remove loose pieces, brush away small junk, or draw around a larger unwanted area.</p>
     <label class="btn">Choose a GLB file<input id="file2" type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json"></label>
   </div>
 </div>
 
 <div class="dock">
   <div class="modes">
-    <button id="viewMode" class="active">Rotate / View</button>
-    <button id="removeMode">Remove piece</button>
+    <button id="viewMode" class="active">View</button>
+    <button id="pieceMode">Loose piece</button>
+    <button id="brushMode">Brush</button>
+    <button id="lassoMode">Lasso</button>
+  </div>
+  <div class="brushRow" id="brushRow">
+    <span>Brush</span>
+    <input id="brushSize" type="range" min="1" max="20" value="4">
+    <span id="brushValue">4%</span>
   </div>
   <div class="actions">
     <button id="undo" disabled>Undo</button>
@@ -93,7 +105,13 @@ const emptyEl = document.getElementById('empty');
 const undoBtn = document.getElementById('undo');
 const downloadBtn = document.getElementById('download');
 const viewBtn = document.getElementById('viewMode');
-const removeBtn = document.getElementById('removeMode');
+const pieceBtn = document.getElementById('pieceMode');
+const brushBtn = document.getElementById('brushMode');
+const lassoBtn = document.getElementById('lassoMode');
+const brushRow = document.getElementById('brushRow');
+const brushInput = document.getElementById('brushSize');
+const brushValue = document.getElementById('brushValue');
+const lassoPoly = document.getElementById('lassoPoly');
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -121,14 +139,40 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.target.set(0, 1, 0);
 
+const brushCursor = new THREE.Mesh(
+  new THREE.SphereGeometry(1, 20, 14),
+  new THREE.MeshBasicMaterial({ color: 0x7fd1ae, transparent: true, opacity: 0.22, depthWrite: false })
+);
+brushCursor.visible = false;
+scene.add(brushCursor);
+
 const loader = new GLTFLoader();
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+const tempV = new THREE.Vector3();
+const tempA = new THREE.Vector3();
+const tempB = new THREE.Vector3();
+const tempC = new THREE.Vector3();
+const tempN = new THREE.Vector3();
+const tempScale = new THREE.Vector3();
+const tempD = new THREE.Vector3();
+const tempEdge = new THREE.Vector3();
+
 let model = null;
 let activeMode = 'view';
 let undoStack = [];
-let lastPointer = { x: 0, y: 0, time: 0 };
-let downPoint = { x: 0, y: 0 };
 let componentCache = new WeakMap();
+let modelSize = 1;
 let busy = false;
+
+let drawing = false;
+let downX = 0, downY = 0;
+let lastStamp = 0;
+let strokeSnapshots = new Map();
+let strokeChanged = false;
+
+let lassoPoints = [];
+let lassoDrawing = false;
 
 function setStatus(text) { statusEl.textContent = text; }
 function showLoader(text) { loaderText.textContent = text; loaderEl.classList.add('show'); }
@@ -136,20 +180,50 @@ function hideLoader() { loaderEl.classList.remove('show'); }
 
 function setMode(mode) {
   activeMode = mode;
-  viewBtn.classList.toggle('active', mode === 'view');
-  removeBtn.classList.toggle('active', mode === 'remove');
-  controls.enablePan = true;
-  if (mode === 'remove') {
-    setStatus('Tap a piece to delete it');
-    tipEl.textContent = 'Tap the junk piece you want to remove';
-  } else {
+  [viewBtn, pieceBtn, brushBtn, lassoBtn].forEach(b => b.classList.remove('active'));
+  if (mode === 'view') viewBtn.classList.add('active');
+  if (mode === 'piece') pieceBtn.classList.add('active');
+  if (mode === 'brush') brushBtn.classList.add('active');
+  if (mode === 'lasso') lassoBtn.classList.add('active');
+
+  controls.enabled = mode === 'view';
+  brushRow.classList.toggle('show', mode === 'brush');
+  brushCursor.visible = false;
+  clearLasso();
+  drawing = false;
+
+  if (mode === 'view') {
     setStatus('Drag to rotate • Pinch to zoom');
-    tipEl.textContent = 'Drag to rotate • Pinch to zoom';
+    tipEl.textContent = 'Rotate and inspect the model';
+  } else if (mode === 'piece') {
+    setStatus('Tap a disconnected piece to remove it');
+    tipEl.textContent = 'Tap floating junk or background islands';
+  } else if (mode === 'brush') {
+    setStatus('Drag your finger over the area to erase');
+    tipEl.textContent = 'Brush over small junk; adjust brush size below';
+  } else if (mode === 'lasso') {
+    setStatus('Draw a loop around the area to remove');
+    tipEl.textContent = 'Draw a loop; release to delete inside it';
   }
 }
 
 viewBtn.onclick = () => setMode('view');
-removeBtn.onclick = () => setMode('remove');
+pieceBtn.onclick = () => setMode('piece');
+brushBtn.onclick = () => setMode('brush');
+lassoBtn.onclick = () => setMode('lasso');
+
+function updateBrushSize() {
+  brushValue.textContent = brushInput.value + '%';
+}
+brushInput.oninput = () => {
+  updateBrushSize();
+  if (brushCursor.visible) brushCursor.scale.setScalar(currentBrushRadius());
+};
+updateBrushSize();
+
+function currentBrushRadius() {
+  return Math.max(0.005, modelSize * (parseInt(brushInput.value, 10) / 100));
+}
 
 function resetScene() {
   if (model) {
@@ -170,6 +244,7 @@ function resetScene() {
   undoStack = [];
   undoBtn.disabled = true;
   downloadBtn.disabled = true;
+  brushCursor.visible = false;
 }
 
 function frameModel(object) {
@@ -184,12 +259,13 @@ function frameModel(object) {
   const box2 = new THREE.Box3().setFromObject(object);
   const center2 = box2.getCenter(new THREE.Vector3());
   controls.target.copy(center2);
-  const dist = Math.max(size.x, size.y, size.z) * s * 1.6;
+  const dist = maxSide * s * 1.6;
   camera.position.set(dist * 0.85, center2.y + dist * 0.45, dist * 1.05);
   camera.near = Math.max(0.001, dist / 1000);
   camera.far = dist * 100;
   camera.updateProjectionMatrix();
   controls.update();
+  modelSize = 2.4;
 }
 
 function prepareGeometry(geometry) {
@@ -200,6 +276,64 @@ function prepareGeometry(geometry) {
     geometry.setIndex(new THREE.BufferAttribute(idx, 1));
   }
 }
+
+function snapshotMesh(mesh) {
+  if (!mesh.geometry.getIndex()) prepareGeometry(mesh.geometry);
+  return mesh.geometry.getIndex().array.slice();
+}
+
+function pushUndo(items) {
+  if (!items.length) return;
+  undoStack.push({ items });
+  if (undoStack.length > 10) undoStack.shift();
+  undoBtn.disabled = false;
+}
+
+function undo() {
+  const group = undoStack.pop();
+  if (!group) return;
+  group.items.forEach(item => {
+    item.mesh.geometry.setIndex(new THREE.BufferAttribute(item.index, 1));
+    item.mesh.geometry.computeVertexNormals();
+    item.mesh.geometry.computeBoundingSphere();
+    componentCache.delete(item.mesh.geometry);
+  });
+  undoBtn.disabled = undoStack.length === 0;
+  downloadBtn.disabled = false;
+  setStatus('Undone');
+}
+undoBtn.onclick = undo;
+
+function loadFile(file) {
+  if (!file) return;
+  resetScene();
+  emptyEl.style.display = 'none';
+  showLoader('Loading model…');
+  setStatus('Loading ' + file.name);
+  const url = URL.createObjectURL(file);
+  loader.load(url, gltf => {
+    URL.revokeObjectURL(url);
+    model = gltf.scene;
+    model.traverse(o => { if (o.isMesh) { o.frustumCulled = true; prepareGeometry(o.geometry); } });
+    scene.add(model);
+    frameModel(model);
+    downloadBtn.disabled = false;
+    setMode('view');
+    setStatus('Model ready — ' + file.name);
+    tipEl.textContent = 'Choose Loose piece, Brush, or Lasso to clean it';
+    hideLoader();
+  }, xhr => {
+    if (xhr.total) loaderText.textContent = 'Loading model… ' + Math.round(xhr.loaded / xhr.total * 100) + '%';
+  }, err => {
+    URL.revokeObjectURL(url);
+    hideLoader();
+    emptyEl.style.display = 'grid';
+    setStatus('Could not load this file. Try a .GLB export.');
+    console.error(err);
+  });
+}
+document.getElementById('file').onchange = e => loadFile(e.target.files[0]);
+document.getElementById('file2').onchange = e => loadFile(e.target.files[0]);
 
 function buildComponents(geometry) {
   if (componentCache.has(geometry)) return componentCache.get(geometry);
@@ -237,22 +371,19 @@ function buildComponents(geometry) {
     }
     comp++;
   }
-  const result = { labels, triCount, componentCount: comp };
+  const result = { labels, triCount };
   componentCache.set(geometry, result);
   return result;
 }
 
-function deleteComponent(mesh, faceIndex) {
+function deletePiece(mesh, faceIndex) {
   const geometry = mesh.geometry;
   const data = buildComponents(geometry);
-  if (faceIndex < 0 || faceIndex >= data.triCount) return false;
+  if (faceIndex < 0 || faceIndex >= data.triCount) return;
   const target = data.labels[faceIndex];
   let removed = 0;
   for (let i = 0; i < data.triCount; i++) if (data.labels[i] === target) removed++;
-  if (removed >= data.triCount) {
-    setStatus('That is the whole model — nothing else left to keep');
-    return false;
-  }
+  if (removed >= data.triCount) { setStatus('That is the whole model — nothing left to keep'); return; }
   const oldIndex = geometry.getIndex().array;
   const kept = new Uint32Array((data.triCount - removed) * 3);
   let p = 0;
@@ -262,102 +393,256 @@ function deleteComponent(mesh, faceIndex) {
     kept[p++] = oldIndex[t * 3 + 1];
     kept[p++] = oldIndex[t * 3 + 2];
   }
-  undoStack.push({ mesh, index: oldIndex.slice() });
-  if (undoStack.length > 8) undoStack.shift();
+  pushUndo([{ mesh, index: oldIndex.slice() }]);
   geometry.setIndex(new THREE.BufferAttribute(kept, 1));
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
-  geometry.computeBoundingBox();
   componentCache.delete(geometry);
-  undoBtn.disabled = false;
   downloadBtn.disabled = false;
   setStatus('Removed ' + removed.toLocaleString() + ' triangles');
-  return true;
 }
 
-function undo() {
-  const item = undoStack.pop();
-  if (!item) return;
-  item.mesh.geometry.setIndex(new THREE.BufferAttribute(item.index, 1));
-  item.mesh.geometry.computeVertexNormals();
-  item.mesh.geometry.computeBoundingSphere();
-  componentCache.delete(item.mesh.geometry);
-  undoBtn.disabled = undoStack.length === 0;
-  setStatus('Undone');
-}
-
-undoBtn.onclick = undo;
-
-function loadFile(file) {
-  if (!file) return;
-  resetScene();
-  emptyEl.style.display = 'none';
-  showLoader('Loading model…');
-  setStatus('Loading ' + file.name);
-  const url = URL.createObjectURL(file);
-  loader.load(url, gltf => {
-    URL.revokeObjectURL(url);
-    model = gltf.scene;
-    model.traverse(o => { if (o.isMesh) { o.frustumCulled = true; if (o.geometry) prepareGeometry(o.geometry); } });
-    scene.add(model);
-    frameModel(model);
-    downloadBtn.disabled = false;
-    setMode('view');
-    setStatus('Model ready — ' + file.name);
-    tipEl.textContent = 'Use Remove piece, then tap a floating part';
-    hideLoader();
-  }, xhr => {
-    if (xhr.total) loaderText.textContent = 'Loading model… ' + Math.round(xhr.loaded / xhr.total * 100) + '%';
-  }, err => {
-    URL.revokeObjectURL(url);
-    hideLoader();
-    emptyEl.style.display = 'grid';
-    setStatus('Could not load this file. Try a .GLB export.');
-    console.error(err);
-  });
-}
-
-document.getElementById('file').onchange = e => loadFile(e.target.files[0]);
-document.getElementById('file2').onchange = e => loadFile(e.target.files[0]);
-
-const raycaster = new THREE.Raycaster();
-const pointer = new THREE.Vector2();
-
-renderer.domElement.addEventListener('pointerdown', e => {
-  downPoint.x = e.clientX;
-  downPoint.y = e.clientY;
-  lastPointer.time = performance.now();
-});
-
-renderer.domElement.addEventListener('pointerup', e => {
-  if (!model || activeMode !== 'remove' || busy) return;
-  const dx = e.clientX - downPoint.x;
-  const dy = e.clientY - downPoint.y;
-  if (Math.hypot(dx, dy) > 12) return;
-  if (performance.now() - lastPointer.time > 800) return;
-
-  pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
-  pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+function hitModel(clientX, clientY) {
+  pointer.x = (clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(clientY / window.innerHeight) * 2 + 1;
   raycaster.setFromCamera(pointer, camera);
   const targets = [];
   model.traverse(o => { if (o.isMesh) targets.push(o); });
   const hits = raycaster.intersectObjects(targets, false);
-  if (!hits.length) { setStatus('No piece there — tap directly on the model'); return; }
-  const hit = hits[0];
-  if (!hit.face || hit.faceIndex === undefined) return;
+  return hits.length ? hits[0] : null;
+}
 
-  busy = true;
-  showLoader('Finding the piece…');
+function brushStamp(hit) {
+  const mesh = hit.object;
+  const geometry = mesh.geometry;
+  prepareGeometry(geometry);
+  const index = geometry.getIndex().array;
+  const pos = geometry.getAttribute('position');
+  const triCount = Math.floor(index.length / 3);
+  const radius = currentBrushRadius();
+
+  mesh.getWorldScale(tempScale);
+  const localScale = Math.max(tempScale.x, tempScale.y, tempScale.z) || 1;
+  const localRadius = radius / localScale;
+  const center = mesh.worldToLocal(hit.point.clone());
+
+  let removed = 0;
+  const flags = new Uint8Array(triCount);
+  const r2 = localRadius * localRadius;
+
+  for (let t = 0; t < triCount; t++) {
+    const a = index[t * 3], b = index[t * 3 + 1], c = index[t * 3 + 2];
+    const ax = pos.getX(a), ay = pos.getY(a), az = pos.getZ(a);
+    const bx = pos.getX(b), by = pos.getY(b), bz = pos.getZ(b);
+    const cx = pos.getX(c), cy = pos.getY(c), cz = pos.getZ(c);
+    const mx = (ax + bx + cx) / 3 - center.x;
+    const my = (ay + by + cy) / 3 - center.y;
+    const mz = (az + bz + cz) / 3 - center.z;
+    if (mx * mx + my * my + mz * mz <= r2) { flags[t] = 1; removed++; }
+  }
+  if (!removed) return false;
+  if (removed >= triCount) { setStatus('The brush would erase everything'); return false; }
+
+  if (!strokeSnapshots.has(mesh)) strokeSnapshots.set(mesh, snapshotMesh(mesh));
+  const kept = new Uint32Array((triCount - removed) * 3);
+  let p = 0;
+  for (let t = 0; t < triCount; t++) {
+    if (flags[t]) continue;
+    kept[p++] = index[t * 3];
+    kept[p++] = index[t * 3 + 1];
+    kept[p++] = index[t * 3 + 2];
+  }
+  geometry.setIndex(new THREE.BufferAttribute(kept, 1));
+  componentCache.delete(geometry);
+  downloadBtn.disabled = false;
+  strokeChanged = true;
+  return true;
+}
+
+function finishBrushStroke() {
+  if (!strokeChanged) return;
+  const items = [];
+  strokeSnapshots.forEach((index, mesh) => {
+    items.push({ mesh, index });
+    mesh.geometry.computeVertexNormals();
+    mesh.geometry.computeBoundingSphere();
+  });
+  pushUndo(items);
+  strokeSnapshots = new Map();
+  strokeChanged = false;
+  setStatus('Brush stroke applied');
+}
+
+function closeLasso() {
+  lassoDrawing = false;
+  lassoPoints = [];
+  lassoPoly.setAttribute('points', '');
+}
+
+function clearLasso() { closeLasso(); }
+
+function pointInPolygon(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x, yi = poly[i].y;
+    const xj = poly[j].x, yj = poly[j].y;
+    const intersect = ((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-9) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function applyLasso(poly) {
+  if (poly.length < 3 || !model) return;
+  showLoader('Removing selected area…');
   setTimeout(() => {
-    try {
-      deleteComponent(hit.object, hit.faceIndex);
-    } catch (err) {
-      console.error(err);
-      setStatus('This model is too complex for piece removal');
+    const items = [];
+    let totalRemoved = 0;
+    model.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      const geometry = mesh.geometry;
+      prepareGeometry(geometry);
+      const index = geometry.getIndex().array;
+      const pos = geometry.getAttribute('position');
+      const triCount = Math.floor(index.length / 3);
+      const flags = new Uint8Array(triCount);
+      const matrix = mesh.matrixWorld;
+      let removed = 0;
+
+      for (let t = 0; t < triCount; t++) {
+        const a = index[t * 3], b = index[t * 3 + 1], c = index[t * 3 + 2];
+        tempA.fromBufferAttribute(pos, a).applyMatrix4(matrix);
+        tempB.fromBufferAttribute(pos, b).applyMatrix4(matrix);
+        tempC.fromBufferAttribute(pos, c).applyMatrix4(matrix);
+        tempEdge.copy(tempC).sub(tempB);
+        tempN.copy(tempEdge).cross(tempD.copy(tempA).sub(tempB));
+        tempV.copy(tempA).add(tempB).add(tempC).multiplyScalar(1 / 3);
+        const toCam = tempD.copy(camera.position).sub(tempV);
+        if (tempN.dot(toCam) <= 0) continue;
+        tempV.project(camera);
+        const sx = (tempV.x * 0.5 + 0.5) * window.innerWidth;
+        const sy = (-tempV.y * 0.5 + 0.5) * window.innerHeight;
+        if (pointInPolygon(sx, sy, poly)) { flags[t] = 1; removed++; }
+      }
+      if (removed > 0 && removed < triCount) {
+        const oldIndex = index.slice();
+        const kept = new Uint32Array((triCount - removed) * 3);
+        let p = 0;
+        for (let t = 0; t < triCount; t++) {
+          if (flags[t]) continue;
+          kept[p++] = index[t * 3];
+          kept[p++] = index[t * 3 + 1];
+          kept[p++] = index[t * 3 + 2];
+        }
+        items.push({ mesh, index: oldIndex });
+        geometry.setIndex(new THREE.BufferAttribute(kept, 1));
+        geometry.computeVertexNormals();
+        geometry.computeBoundingSphere();
+        componentCache.delete(geometry);
+        totalRemoved += removed;
+      }
+    });
+    if (items.length) {
+      pushUndo(items);
+      downloadBtn.disabled = false;
+      setStatus('Lasso removed ' + totalRemoved.toLocaleString() + ' triangles');
+    } else {
+      setStatus('Nothing selected — draw around visible model surface');
     }
     hideLoader();
-    busy = false;
-  }, 40);
+    clearLasso();
+  }, 60);
+}
+
+const canvas = renderer.domElement;
+
+canvas.addEventListener('pointerdown', e => {
+  if (!model || activeMode === 'view') return;
+  drawing = true;
+  downX = e.clientX; downY = e.clientY;
+  lastStamp = 0;
+
+  if (activeMode === 'brush') {
+    strokeSnapshots = new Map();
+    strokeChanged = false;
+    const hit = hitModel(e.clientX, e.clientY);
+    if (hit) {
+      brushCursor.visible = true;
+      brushCursor.position.copy(hit.point);
+      brushCursor.scale.setScalar(currentBrushRadius());
+      brushStamp(hit);
+    }
+  }
+
+  if (activeMode === 'lasso') {
+    lassoDrawing = true;
+    lassoPoints = [{ x: e.clientX, y: e.clientY }];
+    lassoPoly.setAttribute('points', `${e.clientX},${e.clientY}`);
+  }
+});
+
+canvas.addEventListener('pointermove', e => {
+  if (!model) return;
+
+  if (activeMode === 'brush' && !drawing) {
+    const hover = hitModel(e.clientX, e.clientY);
+    if (hover) {
+      brushCursor.visible = true;
+      brushCursor.position.copy(hover.point);
+      brushCursor.scale.setScalar(currentBrushRadius());
+    } else {
+      brushCursor.visible = false;
+    }
+  }
+
+  if (!drawing) return;
+
+  if (activeMode === 'brush') {
+    const now = performance.now();
+    const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+    if (now - lastStamp < 90 || moved < 5) return;
+    lastStamp = now;
+    const hit = hitModel(e.clientX, e.clientY);
+    if (hit) {
+      brushCursor.visible = true;
+      brushCursor.position.copy(hit.point);
+      brushCursor.scale.setScalar(currentBrushRadius());
+      brushStamp(hit);
+    }
+  }
+
+  if (activeMode === 'lasso' && lassoDrawing) {
+    const last = lassoPoints[lassoPoints.length - 1];
+    if (Math.hypot(e.clientX - last.x, e.clientY - last.y) < 3) return;
+    lassoPoints.push({ x: e.clientX, y: e.clientY });
+    lassoPoly.setAttribute('points', lassoPoints.map(p => `${p.x},${p.y}`).join(' '));
+  }
+});
+
+canvas.addEventListener('pointerup', e => {
+  if (!drawing) return;
+  drawing = false;
+  if (activeMode === 'brush') {
+    brushCursor.visible = false;
+    finishBrushStroke();
+  }
+  if (activeMode === 'lasso' && lassoDrawing) {
+    if (lassoPoints.length > 3) {
+      const poly = lassoPoints.slice();
+      lassoDrawing = false;
+      applyLasso(poly);
+    } else {
+      clearLasso();
+      setStatus('Draw a larger loop around the area');
+    }
+  }
+});
+
+canvas.addEventListener('pointercancel', () => {
+  drawing = false;
+  if (activeMode === 'brush') finishBrushStroke();
+  if (activeMode === 'lasso') clearLasso();
+  brushCursor.visible = false;
 });
 
 function downloadModel() {
@@ -379,7 +664,6 @@ function downloadModel() {
     console.error(err);
   }, { binary: true });
 }
-
 downloadBtn.onclick = downloadModel;
 
 window.addEventListener('resize', () => {
