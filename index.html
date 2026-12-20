@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#101418">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>ScanClean 3D</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -49,6 +55,7 @@
 
 <header class="topbar">
   <div class="brand">Scan<span>Clean</span> 3D</div>
+  <button id="installBtn" style="display:none">Install</button>
   <label class="btn">Open .GLB<input id="file" type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json"></label>
 </header>
 
@@ -994,6 +1001,28 @@ function animate() {
 }
 animate();
 setMode('view');
+
+let deferredPrompt = null;
+const installBtn = document.getElementById('installBtn');
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  deferredPrompt = event;
+  installBtn.style.display = 'block';
+});
+installBtn.onclick = async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  await deferredPrompt.userChoice;
+  deferredPrompt = null;
+  installBtn.style.display = 'none';
+};
+window.addEventListener('appinstalled', () => {
+  installBtn.style.display = 'none';
+  setStatus('App installed');
+});
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(console.error));
+}
 </script>
 </body>
 </html>
