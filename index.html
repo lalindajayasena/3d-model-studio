@@ -241,7 +241,7 @@ function updateBrushSize() {
 }
 brushInput.oninput = () => {
   updateBrushSize();
-  if (brushCursor.visible) brushCursor.scale.setScalar(currentBrushRadius());
+  if (brushCursor.visible) brushCursor.scale.setScalar(brushWorldRadiusAt(brushCursor.position));
 };
 updateBrushSize();
 
@@ -259,8 +259,14 @@ function updateBrushDepthLabel() {
 brushDepthInput.oninput = updateBrushDepthLabel;
 updateBrushDepthLabel();
 
-function currentBrushRadius() {
-  return Math.max(0.005, modelSize * (parseInt(brushInput.value, 10) / 100));
+function brushScreenRadiusPx() {
+  return Math.max(4, window.innerWidth * (parseInt(brushInput.value, 10) / 100));
+}
+
+function brushWorldRadiusAt(point) {
+  const distance = camera.position.distanceTo(point);
+  const fov = THREE.MathUtils.degToRad(camera.fov);
+  return brushScreenRadiusPx() * 2 * Math.tan(fov / 2) * distance / window.innerHeight;
 }
 
 function resetScene() {
@@ -458,14 +464,13 @@ function brushStamp(hit) {
   const pos = geometry.getAttribute('position');
   const matrix = mesh.matrixWorld;
   const triCount = Math.floor(index.length / 3);
-  const radius = currentBrushRadius();
   const hitDepth = camera.position.distanceTo(hit.point);
+  const radius = brushWorldRadiusAt(hit.point);
   const hitProjected = hit.point.clone().project(camera);
   const brushScreenX = (hitProjected.x * 0.5 + 0.5) * window.innerWidth;
   const brushScreenY = (-hitProjected.y * 0.5 + 0.5) * window.innerHeight;
 
-  const fov = THREE.MathUtils.degToRad(camera.fov);
-  const screenRadius = radius / (2 * Math.tan(fov / 2) * hitDepth) * window.innerHeight;
+  const screenRadius = brushScreenRadiusPx();
   const screenRadius2 = screenRadius * screenRadius;
   const depthPercent = parseInt(brushDepthInput.value, 10) || 0;
   const depthExtra = modelSize * (depthPercent / 100);
@@ -829,7 +834,7 @@ canvas.addEventListener('pointerdown', e => {
     if (hit) {
       brushCursor.visible = true;
       brushCursor.position.copy(hit.point);
-      brushCursor.scale.setScalar(currentBrushRadius());
+      brushCursor.scale.setScalar(brushWorldRadiusAt(hit.point));
       brushStamp(hit);
     }
   }
@@ -872,7 +877,7 @@ canvas.addEventListener('pointermove', e => {
     if (hover) {
       brushCursor.visible = true;
       brushCursor.position.copy(hover.point);
-      brushCursor.scale.setScalar(currentBrushRadius());
+      brushCursor.scale.setScalar(brushWorldRadiusAt(hover.point));
     } else {
       brushCursor.visible = false;
     }
@@ -889,7 +894,7 @@ canvas.addEventListener('pointermove', e => {
     if (hit) {
       brushCursor.visible = true;
       brushCursor.position.copy(hit.point);
-      brushCursor.scale.setScalar(currentBrushRadius());
+      brushCursor.scale.setScalar(brushWorldRadiusAt(hit.point));
       brushStamp(hit);
     }
   }
